@@ -30,6 +30,10 @@ class Settings(BaseSettings):
         default="",
         description="Token used to verify Instagram webhook subscriptions.",
     )
+    META_APP_SECRET: str = Field(
+        default="",
+        description="Meta app secret used to verify X-Hub-Signature-256 on webhook payloads.",
+    )
 
     @property
     def is_sqlite(self) -> bool:
