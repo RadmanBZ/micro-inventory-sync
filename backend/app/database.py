@@ -6,7 +6,7 @@ from sqlmodel import SQLModel
 from app.core.config import settings
 
 # Import models so SQLModel metadata registers all tables before create_all.
-from app.models import Order, OrderItem, Product, Shop  # noqa: F401
+from app.models import Order, OrderItem, ProcessedMessage, Product, Shop  # noqa: F401
 
 connect_args: dict = {}
 if settings.is_sqlite:
