@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.database import get_session
+from app.core.security import verify_meta_signature
+from app.database import async_session_factory
 from app.services.instagram_service import process_instagram_webhook_payload
 
 logger = logging.getLogger(__name__)
@@ -53,29 +54,41 @@ async def verify_instagram_webhook(
 )
 async def receive_instagram_webhook(
     request: Request,
-    session: AsyncSession = Depends(get_session),
+    background_tasks: BackgroundTasks,
+    x_hub_signature_256: str | None = Header(default=None),
 ) -> dict[str, str]:
     """
-    Ingest live Instagram DM events, append chat history, extract orders via Gemini,
-    and temporarily reserve inventory for matched products.
+    Verify, acknowledge and enqueue live Instagram DM events.
+
+    Meta expects a fast 200 and retries slow deliveries, so the LLM extraction runs
+    after the response is sent. Duplicate deliveries are dropped by message id.
     """
+    raw_body = await request.body()
+
+    if not verify_meta_signature(raw_body, x_hub_signature_256, settings.META_APP_SECRET):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid webhook signature.",
+        )
+
     try:
-        payload = await request.json()
-    except Exception as exc:
+        payload = json.loads(raw_body)
+    except ValueError as exc:
         logger.warning("Invalid Instagram webhook JSON payload: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid JSON payload.",
         ) from exc
 
-    try:
-        await process_instagram_webhook_payload(session, payload)
-    except Exception:
-        logger.exception("Instagram webhook processing failed.")
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Webhook processing failed.",
-        ) from None
+    background_tasks.add_task(process_webhook_in_background, payload)
+    return {"status": "accepted"}
 
-    return {"status": "ok"}
+
+async def process_webhook_in_background(payload: dict) -> None:
+    """Run webhook processing in its own session, outside the request lifecycle."""
+    async with async_session_factory() as session:
+        try:
+            await process_instagram_webhook_payload(session, payload)
+        except Exception:
+            logger.exception("Instagram webhook processing failed.")
+            await session.rollback()
