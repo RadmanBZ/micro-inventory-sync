@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import OrderStatus
 from app.models.order import Order
 from app.models.order_item import OrderItem
+from app.models.processed_message import ProcessedMessage
 from app.models.product import Product
 from app.models.shop import Shop
 from app.services.gemini_service import extract_order_from_chat
@@ -17,8 +19,13 @@ from app.services.gemini_service import extract_order_from_chat
 logger = logging.getLogger(__name__)
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so user/LLM text is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _append_chat_entry(chat_log: str, sender_id: str, message_text: str) -> str:
-    timestamp = datetime.now(timezone.utc).isoformat()
+    timestamp = datetime.now(UTC).isoformat()
     entry = f"[{timestamp}] {sender_id}: {message_text.strip()}\n"
     if not chat_log:
         return entry
@@ -137,7 +144,7 @@ async def _find_product_for_name(
         select(Product)
         .where(
             Product.shop_id == shop_id,
-            Product.title.ilike(f"%{normalized_name}%"),
+            Product.title.ilike(f"%{_escape_like(normalized_name)}%", escape="\\"),
         )
         .with_for_update()
         .limit(1)
@@ -199,6 +206,7 @@ async def process_text_message(
     recipient_page_id: str,
     sender_id: str,
     message_text: str,
+    message_id: str | None = None,
 ) -> None:
     """Persist chat activity, run Gemini extraction, and reserve matched stock."""
     shop = await _resolve_shop(session, recipient_page_id)
@@ -210,11 +218,20 @@ async def process_text_message(
         return
 
     try:
+        if message_id:
+            # Same transaction as the chat append: a redelivered message violates the
+            # primary key and the whole unit is rolled back -> exactly-once processing.
+            session.add(ProcessedMessage(message_id=message_id))
+            await session.flush()
         order = await _get_or_create_pending_order(session, shop.id, sender_id)
         order.raw_chat_log = _append_chat_entry(order.raw_chat_log, sender_id, message_text)
         chat_log = order.raw_chat_log
         order_id = order.id
         await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        logger.info("Duplicate webhook delivery for message %s; skipping.", message_id)
+        return
     except Exception:
         await session.rollback()
         raise
@@ -267,4 +284,5 @@ async def process_instagram_webhook_payload(
                 recipient_page_id=recipient_page_id,
                 sender_id=sender_id,
                 message_text=message_text,
+                message_id=message.get("mid"),
             )
