@@ -1,7 +1,5 @@
-from __future__ import annotations
-
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -46,12 +44,12 @@ class Order(SQLModel, table=True):
         sa_column=Column(Text, nullable=False),
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         nullable=False,
     )
 
-    shop: Shop = Relationship(back_populates="orders")
-    items: list[OrderItem] = Relationship(
+    shop: "Shop" = Relationship(back_populates="orders")
+    items: list["OrderItem"] = Relationship(
         back_populates="order",
         sa_relationship_kwargs={"cascade": "all, delete-orphan"},
     )

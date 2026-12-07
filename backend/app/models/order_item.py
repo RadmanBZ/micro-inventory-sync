@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import uuid
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -34,5 +32,5 @@ class OrderItem(SQLModel, table=True):
     )
     quantity: int = Field(default=1, ge=1, nullable=False)
 
-    order: Order = Relationship(back_populates="items")
-    product: Product = Relationship(back_populates="order_items")
+    order: "Order" = Relationship(back_populates="items")
+    product: "Product" = Relationship(back_populates="order_items")

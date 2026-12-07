@@ -1,11 +1,9 @@
-from __future__ import annotations
-
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Column, JSON
+from sqlalchemy import JSON, Column
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -35,15 +33,15 @@ class Shop(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.now(timezone.utc),
+        default_factory=lambda: datetime.now(UTC),
         nullable=False,
     )
 
-    products: list[Product] = Relationship(
+    products: list["Product"] = Relationship(
         back_populates="shop",
         sa_relationship_kwargs={"cascade": "all, delete-orphan"},
     )
-    orders: list[Order] = Relationship(
+    orders: list["Order"] = Relationship(
         back_populates="shop",
         sa_relationship_kwargs={"cascade": "all, delete-orphan"},
     )

@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -35,5 +33,5 @@ class Product(SQLModel, table=True):
     stock: int = Field(default=0, ge=0, nullable=False)
     reserved_stock: int = Field(default=0, ge=0, nullable=False)
 
-    shop: Shop = Relationship(back_populates="products")
-    order_items: list[OrderItem] = Relationship(back_populates="product")
+    shop: "Shop" = Relationship(back_populates="products")
+    order_items: list["OrderItem"] = Relationship(back_populates="product")
